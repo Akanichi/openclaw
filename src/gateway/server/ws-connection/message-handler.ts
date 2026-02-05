@@ -236,6 +236,11 @@ export function attachGatewayWsMessageHandler(params: {
       return;
     }
     const text = rawDataToString(data);
+    // SECURITY: Limit WebSocket message size to prevent DoS via oversized payloads
+    if (text.length > 10 * 1024 * 1024) {
+      logWs("ws: message too large, dropping");
+      return;
+    }
     try {
       const parsed = JSON.parse(text);
       const frameType =

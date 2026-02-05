@@ -9,6 +9,7 @@ import {
   createBrowserRouteContext,
   type ProfileContext,
 } from "./server-context.js";
+import { applySecurityHeaders, RateLimiter } from "../security/http-hardening.js";
 
 export type BrowserBridge = {
   server: Server;
@@ -28,8 +29,20 @@ export async function startBrowserBridgeServer(params: {
   const port = params.port ?? 0;
 
   const app = express();
+
+  // SECURITY: Apply security headers and rate limiting to all bridge responses
+  const bridgeRateLimiter = new RateLimiter({ maxRequests: 60, windowMs: 60_000 });
+  app.use((req, res, next) => {
+    applySecurityHeaders(res);
+    if (bridgeRateLimiter.applyOrReject(req, res)) {
+      return;
+    }
+    next();
+  });
+
   app.use(express.json({ limit: "1mb" }));
 
+  // SECURITY: Require authentication for bridge server (enforce when token is provided)
   const authToken = params.authToken?.trim();
   if (authToken) {
     app.use((req, res, next) => {
@@ -37,7 +50,7 @@ export async function startBrowserBridgeServer(params: {
       if (auth === `Bearer ${authToken}`) {
         return next();
       }
-      res.status(401).send("Unauthorized");
+      res.status(401).json({ error: "Unauthorized" });
     });
   }
 

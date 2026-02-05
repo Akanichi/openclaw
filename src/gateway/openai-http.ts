@@ -261,8 +261,13 @@ export async function handleOpenAiHttpRequest(
         usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
       });
     } catch (err) {
+      // SECURITY: Don't leak internal error details in production API responses
+      const safeMessage =
+        err instanceof Error && err.message.length < 200
+          ? err.message
+          : "An internal error occurred";
       sendJson(res, 500, {
-        error: { message: String(err), type: "api_error" },
+        error: { message: safeMessage, type: "api_error" },
       });
     }
     return true;
@@ -394,6 +399,11 @@ export async function handleOpenAiHttpRequest(
       if (closed) {
         return;
       }
+      // SECURITY: Don't leak internal error details in SSE stream
+      const safeMessage =
+        err instanceof Error && err.message.length < 200
+          ? err.message
+          : "An internal error occurred";
       writeSse(res, {
         id: runId,
         object: "chat.completion.chunk",
@@ -402,7 +412,7 @@ export async function handleOpenAiHttpRequest(
         choices: [
           {
             index: 0,
-            delta: { content: `Error: ${String(err)}` },
+            delta: { content: `Error: ${safeMessage}` },
             finish_reason: "stop",
           },
         ],

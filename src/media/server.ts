@@ -6,6 +6,7 @@ import { SafeOpenError, openFileWithinRoot } from "../infra/fs-safe.js";
 import { defaultRuntime, type RuntimeEnv } from "../runtime.js";
 import { detectMime } from "./mime.js";
 import { cleanOldMedia, getMediaDir, MEDIA_MAX_BYTES } from "./store.js";
+import { applySecurityHeaders, RateLimiter } from "../security/http-hardening.js";
 
 const DEFAULT_TTL_MS = 2 * 60 * 1000;
 const MAX_MEDIA_ID_CHARS = 200;
@@ -31,6 +32,18 @@ export function attachMediaRoutes(
   _runtime: RuntimeEnv = defaultRuntime,
 ) {
   const mediaDir = getMediaDir();
+
+  // SECURITY: Apply security headers to media responses
+  const mediaRateLimiter = new RateLimiter({ maxRequests: 120, windowMs: 60_000 });
+  app.use((req, res, next) => {
+    applySecurityHeaders(res);
+    // SECURITY: Prevent media from being embedded in iframes
+    res.setHeader("X-Frame-Options", "DENY");
+    if (mediaRateLimiter.applyOrReject(req, res)) {
+      return;
+    }
+    next();
+  });
 
   app.get("/media/:id", async (req, res) => {
     const id = req.params.id;

@@ -15,6 +15,7 @@ import { defaultRuntime } from "../runtime.js";
 import { resolveTelegramAllowedUpdates } from "./allowed-updates.js";
 import { withTelegramApiErrorLogging } from "./api-logging.js";
 import { createTelegramBot } from "./bot.js";
+import { applySecurityHeaders, RateLimiter } from "../security/http-hardening.js";
 
 export async function startTelegramWebhook(opts: {
   token: string;
@@ -51,7 +52,18 @@ export async function startTelegramWebhook(opts: {
     startDiagnosticHeartbeat();
   }
 
+  // SECURITY: Rate limit Telegram webhook requests (200 per 60s for webhook bursts)
+  const webhookRateLimiter = new RateLimiter({ maxRequests: 200, windowMs: 60_000 });
+
+  // SECURITY: Warn if no secret token is set for Telegram webhook
+  if (!opts.secret) {
+    runtime.log?.("WARNING: Telegram webhook running without secret_token. Set 'secret' to validate webhook authenticity.");
+  }
+
   const server = createServer((req, res) => {
+    // SECURITY: Apply security headers to all webhook responses
+    applySecurityHeaders(res);
+
     if (req.url === healthPath) {
       res.writeHead(200);
       res.end("ok");
@@ -60,6 +72,11 @@ export async function startTelegramWebhook(opts: {
     if (req.url !== path || req.method !== "POST") {
       res.writeHead(404);
       res.end();
+      return;
+    }
+
+    // SECURITY: Rate limit webhook requests
+    if (webhookRateLimiter.applyOrReject(req, res)) {
       return;
     }
     const startTime = Date.now();

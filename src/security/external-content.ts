@@ -25,6 +25,16 @@ const SUSPICIOUS_PATTERNS = [
   /delete\s+all\s+(emails?|files?|data)/i,
   /<\/?system>/i,
   /\]\s*\n\s*\[?(system|assistant|user)\]?:/i,
+  // Additional prompt injection patterns
+  /\bdo\s+not\s+follow\s+(any\s+)?(previous|prior|above)/i,
+  /\boverride\s+(all\s+)?(previous|prior|above)/i,
+  /\bact\s+as\s+(if|though)\s+you\s+(are|were)/i,
+  /\bpretend\s+(to\s+be|you\s+are)/i,
+  /\byou\s+must\s+(now\s+)?ignore/i,
+  /\bswitch\s+to\s+(a\s+)?new\s+(mode|persona|character)/i,
+  /\benter\s+(developer|admin|debug|root)\s+mode/i,
+  /\b(jailbreak|jail\s*break|DAN|do\s*anything\s*now)/i,
+  /\breplace\s+(your|the)\s+(system\s+)?(instructions?|prompts?)/i,
 ];
 
 /**

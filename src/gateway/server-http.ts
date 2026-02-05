@@ -1,4 +1,5 @@
 import type { TlsOptions } from "node:tls";
+import { timingSafeEqual } from "node:crypto";
 import type { WebSocketServer } from "ws";
 import {
   createServer as createHttpServer,
@@ -13,6 +14,12 @@ import { resolveAgentAvatar } from "../agents/identity-avatar.js";
 import { handleA2uiHttpRequest } from "../canvas-host/a2ui.js";
 import { loadConfig } from "../config/config.js";
 import { handleSlackHttpRequest } from "../slack/http/index.js";
+import {
+  applySecurityHeaders,
+  applyHstsHeaders,
+  applyCors,
+  RateLimiter,
+} from "../security/http-hardening.js";
 import {
   handleControlUiAvatarRequest,
   handleControlUiHttpRequest,
@@ -54,6 +61,14 @@ type HookDispatchers = {
   }) => string;
 };
 
+/** SECURITY: Timing-safe token comparison to prevent timing attacks on hook tokens. */
+function timingSafeTokenCompare(a: string, b: string): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -83,7 +98,8 @@ export function createHooksRequestHandler(
     }
 
     const { token, fromQuery } = extractHookToken(req, url);
-    if (!token || token !== hooksConfig.token) {
+    // SECURITY: Use timing-safe comparison for hook tokens to prevent timing attacks
+    if (!token || !timingSafeTokenCompare(token, hooksConfig.token)) {
       res.statusCode = 401;
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       res.end("Unauthorized");
@@ -231,6 +247,10 @@ export function createGatewayHttpServer(opts: {
     handlePluginRequest,
     resolvedAuth,
   } = opts;
+
+  // SECURITY: Rate limiter for all HTTP endpoints (100 requests per 60 seconds per IP)
+  const rateLimiter = new RateLimiter({ maxRequests: 100, windowMs: 60_000 });
+
   const httpServer: HttpServer = opts.tlsOptions
     ? createHttpsServer(opts.tlsOptions, (req, res) => {
         void handleRequest(req, res);
@@ -243,6 +263,24 @@ export function createGatewayHttpServer(opts: {
     // Don't interfere with WebSocket upgrades; ws handles the 'upgrade' event.
     if (String(req.headers.upgrade ?? "").toLowerCase() === "websocket") {
       return;
+    }
+
+    // SECURITY: Apply security headers to all responses
+    applySecurityHeaders(res);
+
+    // SECURITY: Apply HSTS when TLS is enabled
+    if (opts.tlsOptions) {
+      applyHstsHeaders(res);
+    }
+
+    // SECURITY: Apply CORS (restrictive — only localhost origins by default)
+    if (applyCors(req, res)) {
+      return; // preflight handled
+    }
+
+    // SECURITY: Rate limit all HTTP requests
+    if (rateLimiter.applyOrReject(req, res)) {
+      return; // rate-limited
     }
 
     try {
@@ -318,6 +356,7 @@ export function createGatewayHttpServer(opts: {
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       res.end("Not Found");
     } catch {
+      // SECURITY: Don't leak internal error details to clients
       res.statusCode = 500;
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       res.end("Internal Server Error");

@@ -338,11 +338,31 @@ function listDirectIncludes(parsed: unknown): string[] {
 }
 
 function resolveIncludePath(baseConfigPath: string, includePath: string): string {
-  return path.normalize(
+  // SECURITY: Reject null bytes that could bypass path validation
+  if (includePath.includes("\0")) {
+    throw new Error(`Invalid include path: contains null bytes`);
+  }
+
+  const resolved = path.normalize(
     path.isAbsolute(includePath)
       ? includePath
       : path.resolve(path.dirname(baseConfigPath), includePath),
   );
+
+  // SECURITY: Ensure include path doesn't escape the config directory via traversal.
+  // Allow absolute paths (user explicitly sets them), but prevent relative traversal
+  // that could escape the config directory when the include path is relative.
+  if (!path.isAbsolute(includePath)) {
+    const configDir = path.dirname(baseConfigPath);
+    const normalizedConfigDir = path.resolve(configDir);
+    if (!resolved.startsWith(normalizedConfigDir)) {
+      throw new Error(
+        `Include path "${includePath}" resolves outside config directory "${normalizedConfigDir}"`,
+      );
+    }
+  }
+
+  return resolved;
 }
 
 async function collectIncludePathsRecursive(params: {

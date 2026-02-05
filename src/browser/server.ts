@@ -7,6 +7,10 @@ import { resolveBrowserConfig, resolveProfile } from "./config.js";
 import { ensureChromeExtensionRelayServer } from "./extension-relay.js";
 import { registerBrowserRoutes } from "./routes/index.js";
 import { type BrowserServerState, createBrowserRouteContext } from "./server-context.js";
+import {
+  applySecurityHeaders,
+  RateLimiter,
+} from "../security/http-hardening.js";
 
 let state: BrowserServerState | null = null;
 const log = createSubsystemLogger("browser");
@@ -24,7 +28,30 @@ export async function startBrowserControlServerFromConfig(): Promise<BrowserServ
   }
 
   const app = express();
+
+  // SECURITY: Apply security headers to all browser control responses
+  const browserRateLimiter = new RateLimiter({ maxRequests: 60, windowMs: 60_000 });
+  app.use((req, res, next) => {
+    applySecurityHeaders(res);
+    if (browserRateLimiter.applyOrReject(req, res)) {
+      return;
+    }
+    next();
+  });
+
   app.use(express.json({ limit: "1mb" }));
+
+  // SECURITY: Require localhost token authentication for browser control
+  const browserToken = process.env.OPENCLAW_BROWSER_TOKEN?.trim();
+  if (browserToken) {
+    app.use((req, res, next) => {
+      const auth = String(req.headers.authorization ?? "").trim();
+      if (auth === `Bearer ${browserToken}`) {
+        return next();
+      }
+      res.status(401).json({ error: "Unauthorized" });
+    });
+  }
 
   const ctx = createBrowserRouteContext({
     getState: () => state,

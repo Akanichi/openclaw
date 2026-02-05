@@ -58,6 +58,10 @@ export function attachGatewayWsConnectionHandler(params: {
     buildRequestContext,
   } = params;
 
+  // SECURITY: Track concurrent connections per IP for DoS protection
+  const connectionsPerIp = new Map<string, number>();
+  const MAX_CONNECTIONS_PER_IP = 10;
+
   wss.on("connection", (socket, upgradeReq) => {
     let client: GatewayWsClient | null = null;
     let closed = false;
@@ -65,6 +69,17 @@ export function attachGatewayWsConnectionHandler(params: {
     const connId = randomUUID();
     const remoteAddr = (socket as WebSocket & { _socket?: { remoteAddress?: string } })._socket
       ?.remoteAddress;
+
+    // SECURITY: Enforce per-IP connection limit to prevent connection exhaustion DoS
+    const ipForLimit = remoteAddr ?? "unknown";
+    const currentCount = connectionsPerIp.get(ipForLimit) ?? 0;
+    if (currentCount >= MAX_CONNECTIONS_PER_IP) {
+      logGateway.warn(`Rejecting WebSocket connection from ${ipForLimit}: connection limit reached (${MAX_CONNECTIONS_PER_IP})`);
+      socket.close(1013, "Too many connections");
+      return;
+    }
+    connectionsPerIp.set(ipForLimit, currentCount + 1);
+
     const headerValue = (value: string | string[] | undefined) =>
       Array.isArray(value) ? value[0] : value;
     const requestHost = headerValue(upgradeReq.headers.host);
@@ -151,6 +166,14 @@ export function attachGatewayWsConnectionHandler(params: {
       );
 
     socket.once("close", (code, reason) => {
+      // SECURITY: Decrement per-IP connection count on close
+      const currentIpCount = connectionsPerIp.get(ipForLimit) ?? 0;
+      if (currentIpCount <= 1) {
+        connectionsPerIp.delete(ipForLimit);
+      } else {
+        connectionsPerIp.set(ipForLimit, currentIpCount - 1);
+      }
+
       const durationMs = Date.now() - openedAt;
       const closeContext = {
         cause: closeCause,

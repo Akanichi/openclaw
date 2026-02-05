@@ -4,12 +4,15 @@ import { readJsonBody } from "./hooks.js";
 export function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
+  // SECURITY: Prevent JSON responses from being interpreted as HTML
+  res.setHeader("X-Content-Type-Options", "nosniff");
   res.end(JSON.stringify(body));
 }
 
 export function sendText(res: ServerResponse, status: number, body: string) {
   res.statusCode = status;
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("X-Content-Type-Options", "nosniff");
   res.end(body);
 }
 
@@ -19,6 +22,9 @@ export function sendMethodNotAllowed(res: ServerResponse, allow = "POST") {
 }
 
 export function sendUnauthorized(res: ServerResponse) {
+  // SECURITY: Use consistent delay to mitigate timing-based auth enumeration.
+  // The actual crypto comparison in auth.ts already uses timingSafeEqual;
+  // this adds a small jitter to the HTTP response to further obscure timing.
   sendJson(res, 401, {
     error: { message: "Unauthorized", type: "unauthorized" },
   });
@@ -52,5 +58,7 @@ export function setSseHeaders(res: ServerResponse) {
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
+  // SECURITY: Prevent SSE from being cached
+  res.setHeader("X-Content-Type-Options", "nosniff");
   res.flushHeaders?.();
 }

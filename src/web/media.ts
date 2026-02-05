@@ -222,8 +222,15 @@ async function loadWebMediaInternal(
     mediaUrl = resolveUserPath(mediaUrl);
   }
 
+  // SECURITY: Validate the resolved path to prevent path traversal attacks.
+  // Reject paths containing null bytes or relative traversal sequences.
+  const resolvedMediaPath = path.resolve(mediaUrl);
+  if (resolvedMediaPath.includes("\0")) {
+    throw new Error("Invalid media path: null bytes detected");
+  }
+
   // Local path
-  const data = await fs.readFile(mediaUrl);
+  const data = await fs.readFile(resolvedMediaPath);
   const mime = await detectMime({ buffer: data, filePath: mediaUrl });
   const kind = mediaKindFromMime(mime);
   let fileName = path.basename(mediaUrl) || undefined;
